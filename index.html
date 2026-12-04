@@ -165,7 +165,6 @@ aside{display:flex;flex-direction:column;gap:12px}
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js"></script>
-<script src="https://www.youtube.com/iframe_api"></script>
 <script>
 {
 const $ = s => document.querySelector(s);
@@ -228,10 +227,11 @@ async function derive(code) {
 async function seal(o) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, TE.encode(JSON.stringify(o))));
-  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12); return out;
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  let bin = ''; for (let i = 0; i < out.length; i++) bin += String.fromCharCode(out[i]); return btoa(bin);
 }
 async function open_(buf) {
-  const b = new Uint8Array(buf);
+  const str = typeof buf === 'string' ? buf : TD.decode(buf); const b = Uint8Array.from(atob(str), ch => ch.charCodeAt(0));
   return JSON.parse(TD.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.slice(0, 12) }, key, b.slice(12))));
 }
 
@@ -279,12 +279,24 @@ setInterval(() => {
 setInterval(() => send({ t: 'ping', ts: performance.now() }), 3000);
 
 /* ---------- YouTube (native controls hidden, our bar drives it) ---------- */
-window.onYouTubeIframeAPIReady = () => {
+let ytInit = false;
+function initPlayer() {
+  if (ytInit || !window.YT || !YT.Player) return; ytInit = true;
   player = new YT.Player('player', {
     playerVars: { controls: 0, disablekb: 1, fs: 0, playsinline: 1, rel: 0, iv_load_policy: 3, modestbranding: 1 },
     events: { onReady: () => { ready = true; queue.splice(0).forEach(onMsg); }, onStateChange: onState }
   });
-};
+}
+/* load the YouTube API only AFTER our ready-handler exists (fixes 'player still loading' on slow connections) */
+window.onYouTubeIframeAPIReady = initPlayer;
+if (window.YT && YT.Player) initPlayer();
+else {
+  const yt = document.createElement('script'); yt.src = 'https://www.youtube.com/iframe_api';
+  yt.onerror = () => sys('⚠️ YouTube player failed to load — check internet / VPN, then refresh.');
+  document.head.append(yt);
+}
+setInterval(() => { if (window.YT && YT.Player && !ytInit) initPlayer(); }, 1000); // safety net
+setTimeout(() => { if (!ready) sys('⏳ YouTube player is slow to start… if this stays, refresh with Ctrl+F5.'); }, 12000);
 const now = () => (ready && player.getCurrentTime ? player.getCurrentTime() : 0);
 const dur = () => (ready && player.getDuration ? player.getDuration() : 0);
 const playing = () => ready && player.getPlayerState && player.getPlayerState() === YT.PlayerState.PLAYING;
