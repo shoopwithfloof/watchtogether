@@ -60,6 +60,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;heigh
 input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#fff}
 #seek{flex:1 1 200px}
 #vol{width:80px}
+.overlay{position:absolute;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.55);z-index:5;cursor:pointer;border:0;border-radius:0;color:#fff;width:100%;padding:0}
+.overlay span{background:var(--acc);padding:14px 22px;border-radius:12px;font-weight:700;font-size:17px;box-shadow:0 8px 30px rgba(0,0,0,.5)}
+.overlay small{display:block;font-weight:500;font-size:13px;opacity:.85;margin-top:2px}
 #box:fullscreen{display:flex;flex-direction:column;border-radius:0;border:0}
 #box:fullscreen .stage{flex:1;aspect-ratio:auto}
 
@@ -107,6 +110,8 @@ aside{display:flex;flex-direction:column;gap:12px}
         <div id="shield" title="Click: play/pause · Double-click: fullscreen"></div>
         <div id="big"><span id="bigIcon">▶</span></div>
         <div id="toast"></div>
+        <button class="overlay hide" id="unmute" type="button"><span>🔇 Tap to unmute<small>Video is playing in sync — your browser started it muted</small></span></button>
+        <button class="overlay" id="gate" type="button"><span>👆 Tap to enable sound<small>Browsers need one click before videos can play with sound</small></span></button>
         <div class="empty" id="empty"><div><b>📺 Nothing playing yet</b>Create or join a room, then paste a YouTube link below.</div></div>
       </div>
       <div class="ctl">
@@ -329,17 +334,25 @@ function onState(e) {
 }
 
 /* if the browser blocks autoplay of a remote "play", ask for one tap */
+let wantPlay = false, needUnmute = false;
 function ensurePlaying() {
   setTimeout(() => {
-    if (!ready) return;
+    if (!ready || !wantPlay) return;
     const st = player.getPlayerState();
-    if (st !== YT.PlayerState.PLAYING && st !== YT.PlayerState.BUFFERING) toast('👆 Tap the video to start playback (browser blocked autoplay)');
-  }, 1800);
+    if (st === YT.PlayerState.PLAYING || st === YT.PlayerState.BUFFERING) return;
+    // Browser blocked sound → play muted (always allowed) so we stay in sync, then ask for one tap
+    player.mute(); player.playVideo(); setUnmute(true);
+  }, 1200);
+}
+function setUnmute(on) { needUnmute = on; $('#unmute').classList.toggle('hide', !on); $('#mute').textContent = on ? '🔇' : '🔊'; }
+function fixAudio() {
+  player.unMute(); if (+$('#vol').value) player.setVolume(+$('#vol').value); setUnmute(false);
+  if (wantPlay) { player.playVideo(); setTimeout(() => { if (wantPlay && player.getPlayerState() !== YT.PlayerState.PLAYING) player.playVideo(); }, 700); }
 }
 
 /* low-level apply (no sending) */
-function applyPlay(time) { player.seekTo(time, true); player.playVideo(); ensurePlaying(); }
-function applyPause(time) { player.pauseVideo(); if (time != null) player.seekTo(time, true); }
+function applyPlay(time) { wantPlay = true; player.seekTo(time, true); player.playVideo(); ensurePlaying(); }
+function applyPause(time) { wantPlay = false; player.pauseVideo(); if (time != null) player.seekTo(time, true); }
 
 /* ---------- local actions → apply + tell partner ---------- */
 function act(kind, time) {
@@ -403,16 +416,20 @@ seek.oninput = () => { dragging = true; paint(seek); $('#tCur').textContent = fm
 seek.onchange = () => { dragging = false; const t = seek.value / 1000 * dur(); act('seek', t); toast('⏩ Jumped to ' + fmt(t), true); };
 vol.oninput = () => { paint(vol); if (!ready) return; player.setVolume(+vol.value); if (+vol.value > 0) player.unMute(); $('#mute').textContent = +vol.value ? '🔊' : '🔇'; };
 paint(vol);
-function toggleMute() { if (!ready) return; if (player.isMuted()) { player.unMute(); $('#mute').textContent = '🔊'; } else { player.mute(); $('#mute').textContent = '🔇'; } }
+function toggleMute() { if (!ready) return; if (needUnmute) { fixAudio(); return; } if (player.isMuted()) { player.unMute(); $('#mute').textContent = '🔊'; } else { player.mute(); $('#mute').textContent = '🔇'; } }
 function toggleFs() { const b = $('#box'); (document.fullscreenElement ? document.exitFullscreen() : b.requestFullscreen()).catch(() => {}); }
 
 $('#pp').onclick = togglePlay;
+$('#unmute').onclick = () => { if (ready) fixAudio(); };
+/* first interaction anywhere unlocks sound for this page */
+const unlock = () => { $('#gate').classList.add('hide'); document.removeEventListener('pointerdown', unlock, true); document.removeEventListener('keydown', unlock, true); };
+document.addEventListener('pointerdown', unlock, true); document.addEventListener('keydown', unlock, true);
 $('#back').onclick = () => skip(-10);
 $('#fwd').onclick = () => skip(10);
 $('#mute').onclick = toggleMute;
 $('#fs').onclick = toggleFs;
 let clickT;
-$('#shield').onclick = () => { clearTimeout(clickT); clickT = setTimeout(togglePlay, 220); };
+$('#shield').onclick = () => { if (needUnmute) { fixAudio(); return; } clearTimeout(clickT); clickT = setTimeout(togglePlay, 220); };
 $('#shield').ondblclick = () => { clearTimeout(clickT); toggleFs(); };
 document.addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range])')) return;
